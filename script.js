@@ -94,12 +94,19 @@
         tl.to('.hero-shade', { scaleY: 2.6 }, 0)
           .to('.hero-bg', { scale: 1.08 }, 0)
           .to('.hero-cover', { opacity: 0.45 }, 0)
-          .to('.hero-bottom', { y: () => -window.innerHeight * 0.34 }, 0);
+          .to('.hero-bottom', { y: () => -window.innerHeight * (document.querySelector('.inner-hero') ? 0.16 : 0.34) }, 0);
       });
       mm.add('(max-width: 991px)', () => {
         gsap.to('.hero-cover', { opacity: 0.6, ease: 'none', scrollTrigger: { trigger: '.hero-full', start: 'top top', end: 'bottom top', scrub: true } });
         gsap.to('.hero-bg', { yPercent: 12, ease: 'none', scrollTrigger: { trigger: '.hero-full', start: 'top top', end: 'bottom top', scrub: true } });
       });
+    }
+
+    // Inner page banners: the photo drifts slower than the page and the shade deepens
+    if (document.querySelector('.page-hero')) {
+      const st = { trigger: '.page-hero', start: 'top top', end: 'bottom top', scrub: true };
+      gsap.to('.page-hero .ph-bg', { yPercent: 18, ease: 'none', scrollTrigger: st });
+      gsap.to('.page-hero .ph-inner', { y: 60, autoAlpha: 0.2, ease: 'none', scrollTrigger: st });
     }
 
     // Headings: letters slide in from the right (x:20) and fade in, 0.03s apart
@@ -113,7 +120,8 @@
           autoAlpha: 0,
           stagger: 0.03,
           ease: 'power2.out',
-          scrollTrigger: { trigger: el, start: 'top 85%' }
+          // the hero title plays on load; other headings wait until they scroll into view
+          scrollTrigger: el.closest('.hero') ? undefined : { trigger: el, start: 'top 85%' }
         });
       });
     };
@@ -156,7 +164,7 @@
     btn.addEventListener('click', () => {
       const item = btn.parentElement;
       const wasOpen = item.classList.contains('open');
-      document.querySelectorAll('.acc-item').forEach(i => {
+      (item.closest('.accordion') || document).querySelectorAll('.acc-item').forEach(i => {
         i.classList.remove('open');
         i.querySelector('.acc-head').setAttribute('aria-expanded', 'false');
       });
@@ -166,6 +174,7 @@
 
   /* ---------- Testimonial slider: slides sideways over 1s, loops, no autoplay ---------- */
   const track = document.getElementById('slidesTrack');
+  if (track) {
   const originals = [...track.children];
   const count = originals.length;
   track.appendChild(originals[0].cloneNode(true));                 // clone of first at the end
@@ -193,19 +202,21 @@
   track.addEventListener('transitionend', settle);
   document.getElementById('prevSlide').addEventListener('click', () => go(-1));
   document.getElementById('nextSlide').addEventListener('click', () => go(1));
+  }
 
   /* ---------- Video modal (set VIDEO_URL to a YouTube/Vimeo embed link) ---------- */
   const VIDEO_URL = 'https://drive.google.com/file/d/1VXAW-xvFhpVR7pMsf156CKj2ccg9X7RC/preview';
-  if (document.getElementById('playVideo')) {
+  const videoTriggers = document.querySelectorAll('#playVideo, [data-play-video]');
+  if (videoTriggers.length && document.getElementById('videoModal')) {
   const modal = document.getElementById('videoModal');
   const modalVideo = document.getElementById('modalVideo');
   const placeholder = modalVideo.innerHTML;
-  document.getElementById('playVideo').addEventListener('click', () => {
+  videoTriggers.forEach(trigger => trigger.addEventListener('click', () => {
     if (VIDEO_URL) modalVideo.innerHTML = `<iframe src="${VIDEO_URL}?autoplay=1" allow="autoplay; fullscreen" allowfullscreen title="Clinic video"></iframe>`;
     modal.classList.add('open');
     modal.setAttribute('aria-hidden', 'false');
     if (lenis) lenis.stop();
-  });
+  }));
   function closeModal() {
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
@@ -218,11 +229,15 @@
   }
 
   /* ---------- Contact form (front end only; connect to a GHL form/webhook to go live) ---------- */
-  document.getElementById('contactForm').addEventListener('submit', e => {
-    e.preventDefault();
-    document.getElementById('formNote').textContent = 'Thanks! We will contact you shortly to confirm your appointment.';
-    e.target.reset();
+  /* ---------- Dropdown menus: tap the arrow to open on mobile ---------- */
+  document.querySelectorAll('.sub-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const item = btn.closest('.has-sub');
+      const open = item.classList.toggle('sub-open');
+      btn.setAttribute('aria-expanded', open);
+    });
   });
 
-  document.getElementById('year').textContent = new Date().getFullYear();
+  const yearEl = document.getElementById('year');
+  if (yearEl) yearEl.textContent = new Date().getFullYear();
 })();
