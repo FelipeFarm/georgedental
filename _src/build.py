@@ -7,7 +7,11 @@ site root. Edit the menu, footer or booking link once here, then run:
 
     python3 _src/build.py
 """
-import re, pathlib, html
+import re, pathlib, html, json, shutil, datetime
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGES = ROOT / '_src' / 'pages'
@@ -123,23 +127,117 @@ def footer():
 '''
 
 
-def head(title, desc):
+SITE = 'https://www.georgefamilydental.com'
+SITE_NAME = 'George Family & Cosmetic Dentistry'
+SOCIAL = ['https://www.facebook.com/GeorgeFamilyandCosmeticDentistry', 'https://www.instagram.com/georgefamilydental/']
+
+
+def page_url(slug):
+    return SITE + '/' if slug == 'index' else f'{SITE}/{slug}'
+
+
+def plain(s):
+    """Text without tags or HTML entities, for JSON-LD and social tags."""
+    return html.unescape(re.sub(r'<[^>]+>', '', s)).strip()
+
+
+def schema(m, slug):
+    """JSON-LD for the page: the practice, the website, this page, its breadcrumb and what it is about."""
+    url = page_url(slug)
+    dentist_id = SITE + '/#dentist'
+    graph = [{
+        '@type': 'Dentist', '@id': dentist_id, 'name': SITE_NAME, 'url': SITE + '/',
+        'logo': SITE + '/images/logo-footer.png', 'image': SITE + '/images/hero-team.webp',
+        'telephone': '+1-' + PHONE, 'email': EMAIL,
+        'address': {'@type': 'PostalAddress', 'streetAddress': '601 Brandywine Ct', 'addressLocality': 'Old Hickory',
+                    'addressRegion': 'TN', 'postalCode': '37138', 'addressCountry': 'US'},
+        'hasMap': 'https://www.google.com/maps/search/?api=1&query=601+Brandywine+Ct+Old+Hickory+TN+37138',
+        'areaServed': [{'@type': 'City', 'name': 'Old Hickory, TN'}, {'@type': 'City', 'name': 'Nashville, TN'}],
+        'openingHoursSpecification': [{'@type': 'OpeningHoursSpecification',
+                                       'dayOfWeek': ['Monday', 'Tuesday', 'Wednesday', 'Thursday'],
+                                       'opens': '07:00', 'closes': '16:00'}],
+        'sameAs': SOCIAL,
+    }, {
+        '@type': 'WebSite', '@id': SITE + '/#website', 'url': SITE + '/', 'name': SITE_NAME,
+        'publisher': {'@id': dentist_id}, 'inLanguage': 'en-US',
+    }]
+    page = {'@type': 'WebPage', '@id': url + '#webpage', 'url': url, 'name': plain(m['title']),
+            'description': plain(m['description']), 'isPartOf': {'@id': SITE + '/#website'},
+            'about': {'@id': dentist_id}, 'inLanguage': 'en-US'}
+    if m.get('hero_img'):
+        page['primaryImageOfPage'] = {'@type': 'ImageObject', 'url': f"{SITE}/images/{m['hero_img']}"}
+    if slug == 'contact':
+        page['@type'] = 'ContactPage'
+    if slug in ('why-us', 'meet-the-team'):
+        page['@type'] = 'AboutPage'
+    if slug != 'index':
+        items = [('Home', SITE + '/')]
+        if m.get('parent'):
+            label, href = m['parent'].split('|')
+            items.append((plain(label), page_url(href.split('.html')[0]) + ('#services' if '#services' in href else '')))
+        items.append((plain(m['crumb']), url))
+        page['breadcrumb'] = {'@type': 'BreadcrumbList', 'itemListElement': [
+            {'@type': 'ListItem', 'position': i + 1, 'name': n, 'item': u} for i, (n, u) in enumerate(items)]}
+    graph.append(page)
+    names = {s: n for s, n, _ in SERVICES}
+    if slug in names:
+        graph.append({'@type': 'Service', '@id': url + '#service', 'name': names[slug], 'serviceType': names[slug],
+                      'url': url, 'description': plain(m['description']), 'provider': {'@id': dentist_id},
+                      'areaServed': {'@type': 'City', 'name': 'Nashville, TN'}})
+        page['mainEntity'] = {'@id': url + '#service'}
+    if slug == 'index':
+        graph.append({'@type': 'OfferCatalog', 'name': 'Dental treatments', 'itemListElement': [
+            {'@type': 'Offer', 'itemOffered': {'@type': 'Service', 'name': n, 'url': page_url(s)}} for s, n, _ in SERVICES]})
+    if slug == 'meet-the-team':
+        graph += [
+            {'@type': 'Person', 'name': 'Dr. Brian J. George', 'honorificSuffix': 'DMD', 'jobTitle': 'Dentist',
+             'image': SITE + '/images/dr-george.webp', 'worksFor': {'@id': dentist_id},
+             'alumniOf': {'@type': 'CollegeOrUniversity', 'name': 'University of Louisville'}},
+            {'@type': 'Person', 'name': 'Dr. Ashley Roark', 'honorificSuffix': 'DMD', 'jobTitle': 'Board Certified Orthodontist',
+             'image': SITE + '/images/dr-roark.webp', 'worksFor': {'@id': dentist_id},
+             'alumniOf': [{'@type': 'CollegeOrUniversity', 'name': 'University of Louisville'},
+                          {'@type': 'CollegeOrUniversity', 'name': 'University of Kentucky'}]},
+        ]
+    return json.dumps({'@context': 'https://schema.org', '@graph': graph}, ensure_ascii=False, indent=1).replace('</', '<\\/')
+
+
+def head(m, slug):
+    title, desc = m['title'], m['description']
+    url = page_url(slug)
+    img = m.get('hero_img') or 'hero-team.webp'
+    robots = m.get('robots', 'index, follow, max-image-preview:large')
     return f'''<!DOCTYPE html>
-<html lang="en">
+<html lang="en-US">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{title}</title>
   <meta name="description" content="{desc}">
+  <meta name="robots" content="{robots}">
+{'' if slug == '404' else f'  <link rel="canonical" href="{url}">' + chr(10)}  <meta name="theme-color" content="#2e4f4d">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{html.escape(SITE_NAME)}">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="{title}">
+  <meta property="og:description" content="{desc}">
+  <meta property="og:url" content="{url}">
+  <meta property="og:image" content="{SITE}/images/{img}">
+  <meta property="og:image:alt" content="{m.get('hero_alt', html.escape(SITE_NAME))}">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="images/logo-footer.png">
+  <link rel="apple-touch-icon" href="images/logo-footer.png">
+  <link rel="preload" as="image" href="images/{img}" fetchpriority="high">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Tenor+Sans&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script>document.documentElement.classList.add('js');</script>
+  <script type="application/ld+json">
+{schema(m, slug)}
+  </script>
 </head>
 <body>
-<div class="preloader" id="preloader"><div class="loading-container"><div class="loading"></div><img id="loading-icon" src="images/logo-footer.png" alt=""></div></div>
+<div class="preloader" id="preloader"><div class="loading-container"><div class="loading"></div><img id="loading-icon" src="images/logo-footer.png" alt="" width="150" height="133"></div></div>
 
 '''
 
@@ -246,13 +344,79 @@ def build(path):
         hero, body = rest.split('@@hero', 1)[1].split('@@body', 1)
     else:
         hero, body = page_hero(m), rest.split('@@body', 1)[-1]
-    out = (head(m['title'], m['description']) + header(m.get('active', '')) + expand(hero).strip() + '\n</div>\n\n<main>\n'
+    out = (head(m, path.stem) + header(m.get('active', '')) + expand(hero).strip() + '\n</div>\n\n<main>\n'
            + expand(body).strip() + '\n</main>\n\n' + footer() + SCRIPTS)
+    out = finish_images(out)
     out_path = ROOT / (path.stem + '.html')
     out_path.write_text(out, encoding='utf-8')
-    return out_path.name
+    return path.stem, m, out
+
+_dims = {}
+
+
+def finish_images(page):
+    """Give every image its real width and height (stops layout shift) and lazy-load all but the header logo."""
+    def fix(mo):
+        tag = mo.group(0)
+        src = re.search(r'src="(images/[^"]+)"', tag)
+        if src and 'width=' not in tag and Image:
+            f = ROOT / src.group(1)
+            if f not in _dims:
+                with Image.open(f) as im:
+                    _dims[f] = im.size
+            w, h = _dims[f]
+            tag = tag.replace('<img ', f'<img width="{w}" height="{h}" ', 1)
+        if 'loading=' not in tag and 'logo' not in tag:
+            tag = tag.replace('<img ', '<img loading="lazy" decoding="async" ', 1)
+        return tag
+    return re.sub(r'<img [^>]*>', fix, page)
+
+
+def to_live(page):
+    """Rewrite links for upload: why-us.html becomes /why-us, matching the live site's URLs."""
+    page = re.sub(r'href="index\.html(#[^"]*)?"', lambda mo: f'href="/{mo.group(1) or ""}"', page)
+    page = re.sub(r'href="([a-z0-9-]+)\.html(#[^"]*)?"', lambda mo: f'href="/{mo.group(1)}{mo.group(2) or ""}"', page)
+    page = re.sub(r'(src|href)="(images/|js/|styles\.css|script\.js)', r'\1="/\2', page)
+    return page.replace("url('images/", "url('/images/")
+
+
+def write_extras(built, dist):
+    today = datetime.date.today().isoformat()
+    urls = [page_url(slug) for slug, m, _ in built if 'noindex' not in m.get('robots', '') and slug != '404']
+    urls.sort(key=lambda u: (u != SITE + '/', u))
+    sitemap = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+               + ''.join(f'  <url><loc>{u}</loc><lastmod>{today}</lastmod></url>\n' for u in urls) + '</urlset>\n')
+    robots = f'User-agent: *\nAllow: /\n\nSitemap: {SITE}/sitemap.xml\n'
+    for folder in (ROOT, dist):
+        (folder / 'sitemap.xml').write_text(sitemap, encoding='utf-8')
+        (folder / 'robots.txt').write_text(robots, encoding='utf-8')
+    # Vercel serves /why-us from why-us.html with this; Netlify and Cloudflare Pages do it by default
+    (dist / 'vercel.json').write_text('{\n  "cleanUrls": true,\n  "trailingSlash": false\n}\n', encoding='utf-8')
+
+
+def make_dist(built):
+    """dist/ is the folder to upload: live-site URLs, and only the files the pages use."""
+    dist = ROOT / 'dist'
+    if dist.exists():
+        shutil.rmtree(dist)
+    (dist / 'images').mkdir(parents=True)
+    used = set()
+    for slug, m, page in built:
+        live = to_live(page)
+        (dist / f'{slug}.html').write_text(live, encoding='utf-8')
+        used.update(re.findall(r'/images/([\w.-]+)', live))
+    css = (ROOT / 'styles.css').read_text(encoding='utf-8')
+    used.update(re.findall(r"images/([\w.-]+)", css))
+    for f in sorted(used):
+        if (ROOT / 'images' / f).exists():
+            shutil.copy2(ROOT / 'images' / f, dist / 'images' / f)
+    shutil.copytree(ROOT / 'js', dist / 'js')
+    for f in ('styles.css', 'script.js'):
+        shutil.copy2(ROOT / f, dist / f)
+    write_extras(built, dist)
+    return len(used)
 
 
 if __name__ == '__main__':
-    for p in sorted(PAGES.glob('*.html')):
-        print('built', build(p))
+    built = [build(p) for p in sorted(PAGES.glob('*.html'))]
+    print('built', len(built), 'pages; dist/ has', make_dist(built), 'images')
