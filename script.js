@@ -4,13 +4,19 @@
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const hasGsap = typeof window.gsap !== 'undefined';
 
-  /* ---------- Preloader: fades out over 600ms once the page has loaded ---------- */
+  /* ---------- Preloader: fades out over 600ms ---------- */
   const preloader = document.getElementById('preloader');
-  window.addEventListener('load', () => {
+  // Hides on page load, or after 1.2s at most, so slow embeds (map, form) never hold the page back
+  let preloaderDone = false;
+  const hidePreloader = () => {
+    if (preloaderDone || !preloader) return;
+    preloaderDone = true;
     preloader.style.transition = 'opacity .6s';
     preloader.style.opacity = '0';
     setTimeout(() => preloader.remove(), 600);
-  });
+  };
+  window.addEventListener('load', hidePreloader);
+  setTimeout(hidePreloader, 1200);
 
   /* ---------- Smooth scrolling (Lenis, wheel/touch multiplier 1.5) ---------- */
   let lenis = null;
@@ -86,7 +92,20 @@
     const heroWrap = document.querySelector('.hero-wrap');
     if (heroWrap && document.querySelector('.hero-full')) {
       const mm = gsap.matchMedia();
-      mm.add('(min-width: 992px)', () => {
+      const innerHero = document.querySelector('.inner-hero');
+      // Inner pages: shorter hero, so it scrolls away normally (no pin, no empty gap below it)
+      // while the gradient rises and the photo darkens and zooms
+      if (innerHero) mm.add('(min-width: 992px)', () => {
+        gsap.timeline({
+          defaults: { ease: 'none' },
+          scrollTrigger: { trigger: innerHero, start: 'top top', end: 'bottom top', scrub: 0.6, invalidateOnRefresh: true }
+        })
+          .to('.hero-shade', { scaleY: 2.6 }, 0)
+          .to('.hero-bg', { scale: 1.08, yPercent: 12 }, 0)
+          .to('.hero-cover', { opacity: 0.55 }, 0)
+          .to('.hero-bottom', { y: 90, autoAlpha: 0.35 }, 0);
+      });
+      else mm.add('(min-width: 992px)', () => {
         const tl = gsap.timeline({
           defaults: { ease: 'none' },
           scrollTrigger: { trigger: heroWrap, start: 'top top', end: '+=85%', scrub: 0.6, pin: true, anticipatePin: 1, invalidateOnRefresh: true }
@@ -94,7 +113,7 @@
         tl.to('.hero-shade', { scaleY: 2.6 }, 0)
           .to('.hero-bg', { scale: 1.08 }, 0)
           .to('.hero-cover', { opacity: 0.45 }, 0)
-          .to('.hero-bottom', { y: () => -window.innerHeight * (document.querySelector('.inner-hero') ? 0.16 : 0.34) }, 0);
+          .to('.hero-bottom', { y: () => -window.innerHeight * 0.34 }, 0);
       });
       mm.add('(max-width: 991px)', () => {
         gsap.to('.hero-cover', { opacity: 0.6, ease: 'none', scrollTrigger: { trigger: '.hero-full', start: 'top top', end: 'bottom top', scrub: true } });
